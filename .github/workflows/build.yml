@@ -1,0 +1,65 @@
+name: MetroList 3DS
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar dependencias
+        run: |
+          dkp-pacman -Syu --noconfirm --needed 3ds-dev 3ds-curl
+          apt-get update
+          apt-get install -y --no-install-recommends autoconf automake g++ git curl unzip ca-certificates
+      - name: Probar el lector WAV
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror source/wav.c tests/wav_test.c -o /tmp/wav-test
+          /tmp/wav-test
+      - name: Preparar herramientas CIA
+        run: |
+          git clone --depth 1 --branch cxi-stuff https://github.com/devkitPro/3dstools.git /tmp/cxi
+          (cd /tmp/cxi && autoreconf -fi && ./configure && make -j2)
+          curl --fail --location --retry 3 -o /tmp/makerom.zip https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip
+          unzip -q /tmp/makerom.zip -d /tmp/makerom
+          makerom_path="$(find /tmp/makerom -type f -name makerom -print -quit)"
+          test -n "$makerom_path"
+          install -m 755 "$makerom_path" /usr/local/bin/makerom
+      - name: Compilar y empaquetar
+        run: |
+          make -j2 cia CXITOOL=/tmp/cxi/cxitool
+          test -s MetroList-3DS.3dsx
+          test -s MetroList-3DS.cia
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MetroList-3DS
+          path: |
+            MetroList-3DS.3dsx
+            MetroList-3DS.cia
+          if-no-files-found: error
+  prerelease:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: metrolist-prerelease
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MetroList-3DS
+      - name: Publicar la versión de prueba y su QR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+          TAG: v0.1.0
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qrencode
+          url="https://github.com/$GH_REPO/releases/download/$TAG/MetroList-3DS.cia"
+          qrencode -l M -s 8 -m 4 -o MetroList-3DS-QR.png "$url"
+          gh release create "$TAG" MetroList-3DS.cia MetroList-3DS.3dsx MetroList-3DS-QR.png \
+            --target "$BUILD_SHA" --prerelease --title "MetroList 3DS $TAG" \
+            --notes "Versión de prueba. Instalación y reproducción en New Nintendo 3DS pendientes de validación."
