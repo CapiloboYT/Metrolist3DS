@@ -5,3 +5,4 @@
 /*.cia
 __pycache__/
 client_secret*.json
+youtube-api-key.txt

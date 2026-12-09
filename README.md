@@ -10,15 +10,15 @@ Los enlaces se activan al publicar la versión de prueba `v0.1.0`. La publicaci�
 
 ## Reproducir y guardar
 
-Reproduce WAV PCM de 16 bits y MP3 locales. Copia los archivos a `/3ds/MetroList-3DS/music/` en la SD. La pantalla superior muestra la pista y el estado. En la pantalla inferior puedes tocar las pestañas, las filas, el buscador y los controles.
+Reproduce WAV PCM de 16 bits, MP3 y Ogg Vorbis locales. Copia los archivos a `/3ds/MetroList-3DS/music/` en la SD. Para mostrar una portada, guarda un JPEG cuadrado en la misma carpeta con el nombre base de la pista, por ejemplo `pista.mp3` y `pista.jpg`. Admite imágenes de hasta 1024 × 1024 y 1 MiB. En la pantalla inferior puedes tocar las pestañas, las filas, el buscador y los controles.
 
 | Botón | Acción |
 |---|---|
-| Izquierda / derecha | Cambiar entre Biblioteca, Favoritos, Mis canciones y Mis listas. |
+| Izquierda / derecha | Cambiar entre Biblioteca, Favoritos, Canciones, Listas y Explorar. |
 | Arriba / abajo | Seleccionar una fila. |
 | A | Abrir la pista seleccionada. Durante la reproducción, pausar o continuar. |
-| X | Añadir o quitar la pista seleccionada de Favoritos. |
-| Y | Buscar por título, artista o álbum dentro de la vista. |
+| X | Añadir o quitar un favorito local. En Explorar, consultar música popular. |
+| Y | Buscar dentro de la vista. En Explorar, buscar música en YouTube en tiempo real. |
 | L / R | Seleccionar y reproducir la pista anterior o siguiente. |
 | SELECT | Activar o desactivar la reproducción consecutiva de la lista actual. |
 | START | Abrir el menú Red y salir de la aplicación. |
@@ -64,3 +64,7 @@ Para **Mis canciones**, exporta tu biblioteca de YouTube Music en CSV, con cabec
 ```powershell
 python tools/google_sync.py ytmusic-import --sd E:\ --csv 'music library songs.csv'
 ```
+
+## Explorar en vivo
+
+Activa YouTube Data API v3 en Google Cloud y crea una clave restringida a esa API. Guarda solo la clave en /3ds/MetroList-3DS/youtube-api-key.txt en la SD y coloca el PEM de confianza indicado arriba. La consola solicita los resultados por HTTPS al pulsar X o Y en **Explorar**. La lista popular usa la región predeterminada de la API. El catálogo consulta videos musicales públicos de YouTube. Tu biblioteca personal de YouTube Music se consulta en **Canciones**, mediante su CSV importado. Las funciones de búsqueda devuelven títulos y canales. La reproducción usa archivos de la SD o WAV autorizados por HTTPS. [Búsqueda de YouTube](https://developers.google.com/youtube/data/reference/rest/v3/search/list) · [Videos populares](https://developers.google.com/youtube/data/reference/rest/v3/videos/list)
