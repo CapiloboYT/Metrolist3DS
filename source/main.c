@@ -2,7 +2,10 @@
 #include <citro2d.h>
 #include <curl/curl.h>
 #include <dirent.h>
+#include <jansson.h>
 #include <mpg123.h>
+#include <tremor/ivorbisfile.h>
+#include <turbojpeg.h>
 #include <malloc.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -17,6 +20,7 @@
 #define LIBRARY "sdmc:/3ds/MetroList-3DS/music/"
 #define GOOGLE_LIST "sdmc:/3ds/MetroList-3DS/youtube.txt"
 #define MUSIC_LIST "sdmc:/3ds/MetroList-3DS/ytmusic.txt"
+#define YOUTUBE_KEY "sdmc:/3ds/MetroList-3DS/youtube-api-key.txt"
 #define FAVORITES "sdmc:/3ds/MetroList-3DS/favorites.txt"
 #define DOWNLOAD LIBRARY "download.wav"
 #define PARTIAL LIBRARY "download.part"
@@ -25,7 +29,11 @@
 #define BUFFER_COUNT 3
 #define DOWNLOAD_LIMIT (128u * 1024u * 1024u)
 
-typedef enum { LOCAL, STREAM, SAVE } Mode;
+typedef enum { LOCAL, STREAM, SAVE, CATALOG } Mode;
+
+#define CATALOG_LIMIT 25
+static char catalog[CATALOG_LIMIT][256];
+static unsigned catalog_count;
 
 typedef struct {
     Mode mode;
@@ -199,6 +207,100 @@ static bool fetch(Job *job)
     return result == CURLE_OK && status == 200;
 }
 
+typedef struct {
+    char *data;
+    size_t size;
+} CatalogBody;
+
+static size_t receive_catalog(char *data, size_t size, size_t count, void *context)
+{
+    CatalogBody *body = context;
+    size_t bytes = size * count;
+    if (bytes > 65536 - body->size)
+        return 0;
+    memcpy(body->data + body->size, data, bytes);
+    body->size += bytes;
+    return bytes;
+}
+
+static bool search_catalog(Job *job)
+{
+    char key[96] = "";
+    FILE *key_file = fopen(YOUTUBE_KEY, "rb");
+    if (key_file) {
+        fgets(key, sizeof(key), key_file);
+        fclose(key_file);
+    }
+    key[strcspn(key, "\r\n")] = '\0';
+    if (!key[0] || strspn(key, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(key)) {
+        snprintf(job->message, sizeof(job->message), "Falta la clave de YouTube Data API");
+        return false;
+    }
+    CURL *curl = curl_easy_init();
+    if (!curl)
+        return false;
+    bool searching = job->input[0] != '\0';
+    char *term = curl_easy_escape(curl, job->input, 0);
+    CatalogBody body = {malloc(65536), 0};
+    bool ok = false;
+    if (term && body.data) {
+        char url[1024];
+        if (searching)
+            snprintf(url, sizeof(url), "https://youtube.googleapis.com/youtube/v3/search?"
+                "part=snippet&type=video&safeSearch=strict&videoCategoryId=10&maxResults=%d"
+                "&fields=items(snippet(title,channelTitle))&q=%s", CATALOG_LIMIT, term);
+        else
+            snprintf(url, sizeof(url), "https://youtube.googleapis.com/youtube/v3/videos?"
+                "part=snippet&chart=mostPopular&videoCategoryId=10&maxResults=%d"
+                "&fields=items(snippet(title,channelTitle))", CATALOG_LIMIT);
+        char header[128];
+        snprintf(header, sizeof(header), "X-Goog-Api-Key: %s", key);
+        struct curl_slist *headers = curl_slist_append(NULL, header);
+        if (headers) {
+            curl_easy_setopt(curl, CURLOPT_URL, url);
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+            curl_easy_setopt(curl, CURLOPT_CAINFO, CA_FILE);
+            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive_catalog);
+            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+            curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress);
+            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, job);
+            CURLcode result = curl_easy_perform(curl);
+            long status = 0;
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+            if (result == CURLE_OK && status == 200) {
+                json_t *response = json_loadb(body.data, body.size, 0, NULL);
+                json_t *items = response ? json_object_get(response, "items") : NULL;
+                if (json_is_array(items)) {
+                    catalog_count = 0;
+                    size_t index;
+                    json_t *entry;
+                    json_array_foreach(items, index, entry) {
+                        json_t *snippet = json_object_get(entry, "snippet");
+                        const char *title = json_string_value(json_object_get(snippet, "title"));
+                        const char *channel = json_string_value(json_object_get(snippet, "channelTitle"));
+                        if (title && catalog_count < CATALOG_LIMIT)
+                            snprintf(catalog[catalog_count++], sizeof(catalog[0]),
+                                     "%.145s\t%.100s", title, channel ? channel : "");
+                    }
+                    ok = true;
+                }
+                json_decref(response);
+            } else {
+                snprintf(job->message, sizeof(job->message), "YouTube: HTTP %ld · %s", status,
+                         result == CURLE_OK ? "revisa la clave o la cuota" : curl_easy_strerror(result));
+            }
+            curl_slist_free_all(headers);
+        }
+    }
+    curl_free(term);
+    free(body.data);
+    curl_easy_cleanup(curl);
+    return ok;
+}
+
 static bool read_local(Job *job)
 {
     FILE *file = fopen(job->input, "rb");
@@ -259,11 +361,53 @@ static bool read_mp3(Job *job)
     return ok;
 }
 
+static bool read_ogg(Job *job)
+{
+    FILE *file = fopen(job->input, "rb");
+    if (!file)
+        return false;
+    OggVorbis_File decoder;
+    if (ov_open(file, &decoder, NULL, 0) < 0) {
+        fclose(file);
+        return false;
+    }
+    vorbis_info *info = ov_info(&decoder, 0);
+    bool ok = false;
+    if (info && (info->channels == 1 || info->channels == 2) &&
+        info->rate >= 8000 && info->rate <= 48000) {
+        long rate = info->rate;
+        int channels = info->channels;
+        job->wav.channels = channels;
+        ndspChnSetRate(0, rate);
+        ndspChnSetFormat(0, channels == 1 ? NDSP_FORMAT_MONO_PCM16 : NDSP_FORMAT_STEREO_PCM16);
+        char pcm[4096];
+        while (!atomic_load(&job->stop)) {
+            int link = 0;
+            long bytes = ov_read(&decoder, pcm, sizeof(pcm), &link);
+            if (bytes <= 0) {
+                ok = bytes == 0;
+                break;
+            }
+            info = ov_info(&decoder, link);
+            if (!info || info->rate != rate || info->channels != channels ||
+                !push_pcm(job, (unsigned char *)pcm, bytes))
+                break;
+        }
+    }
+    ov_clear(&decoder);
+    return ok;
+}
+
 static void run_job(void *context)
 {
     Job *job = context;
     bool ok = false;
-    if (job->mode == SAVE) {
+    if (job->mode == CATALOG) {
+        ok = search_catalog(job);
+        if (!job->message[0])
+            snprintf(job->message, sizeof(job->message), "%s",
+                     ok ? "Resultados de YouTube" : "No se pudo consultar YouTube");
+    } else if (job->mode == SAVE) {
         if (access(job->save_to, F_OK) == 0) {
             snprintf(job->message, sizeof(job->message), "Ya existe un archivo con ese nombre.");
         } else if ((job->target = fopen(PARTIAL, "wb")) != NULL) {
@@ -285,6 +429,8 @@ static void run_job(void *context)
             ndspChnSetInterp(0, NDSP_INTERP_LINEAR);
             if (job->mode == LOCAL && ends_with(job->input, ".mp3"))
                 ok = read_mp3(job);
+            else if (job->mode == LOCAL && ends_with(job->input, ".ogg"))
+                ok = read_ogg(job);
             else
                 ok = job->mode == LOCAL ? read_local(job) : fetch(job);
             ok = ok && job->wav.channels && !job->remaining;
@@ -298,7 +444,7 @@ static void run_job(void *context)
     }
     if (atomic_load(&job->stop) && !(job->mode == SAVE && ok))
         snprintf(job->message, sizeof(job->message), "Cancelado.");
-    else if (ok)
+    else if (ok && job->mode != CATALOG)
         snprintf(job->message, sizeof(job->message), "%s",
                  job->mode == SAVE ? "Descarga guardada." : "Reproduccion terminada.");
     else if (!job->message[0])
@@ -328,7 +474,7 @@ static char rows[MAX_ROWS][256];
 static unsigned row_count, selected;
 static unsigned view;
 static char query[96];
-static const char *const views[] = {"Biblioteca", "Favoritos", "Mis canciones", "Mis listas"};
+static const char *const views[] = {"Biblioteca", "Favoritos", "Canciones", "Listas", "Explorar"};
 #define VIEW_COUNT (sizeof(views) / sizeof(views[0]))
 
 static int compare_rows(const void *left, const void *right)
@@ -340,7 +486,7 @@ static bool safe_name(const char *name)
 {
     size_t n = strlen(name);
     if (n <= 4 || n >= sizeof(rows[0]) ||
-        (!ends_with(name, ".wav") && !ends_with(name, ".mp3")))
+        (!ends_with(name, ".wav") && !ends_with(name, ".mp3") && !ends_with(name, ".ogg")))
         return false;
     for (const unsigned char *p = (const unsigned char *)name; *p; ++p)
         if (*p < 32 || *p == '/' || *p == '\\' || *p == ':')
@@ -379,6 +525,9 @@ static void reload_rows(void)
             closedir(dir);
             qsort(rows, row_count, sizeof(rows[0]), compare_rows);
         }
+    } else if (view == 4) {
+        for (unsigned i = 0; i < catalog_count; ++i)
+            memcpy(rows[row_count++], catalog[i], sizeof(rows[0]));
     } else {
         const char *path = view == 1 ? FAVORITES : view == 2 ? MUSIC_LIST : GOOGLE_LIST;
         FILE *file = fopen(path, "rb");
@@ -436,6 +585,68 @@ static C2D_TextBuf text_buffer, measure_buffer;
 static u32 ink, muted, accent, panel;
 static char current_track[256];
 static bool queue_enabled;
+static C3D_Tex cover_texture;
+static bool cover_initialized, cover_visible;
+static char cover_path[512];
+static const Tex3DS_SubTexture cover_area = {128, 128, 0.0f, 1.0f, 1.0f, 0.0f};
+
+static void update_cover(void)
+{
+    const char *name = current_track[0] ? current_track :
+                       view < 2 && row_count ? rows[selected] : "";
+    char path[512] = "";
+    if (safe_name(name))
+        snprintf(path, sizeof(path), "%s%.*s.jpg", LIBRARY, (int)strlen(name) - 4, name);
+    if (!strcmp(path, cover_path))
+        return;
+    snprintf(cover_path, sizeof(cover_path), "%s", path);
+    cover_visible = false;
+    if (!cover_initialized || !path[0])
+        return;
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return;
+    if (fseek(file, 0, SEEK_END)) {
+        fclose(file);
+        return;
+    }
+    long length = ftell(file);
+    rewind(file);
+    if (length <= 0 || length > 1024 * 1024) {
+        fclose(file);
+        return;
+    }
+    unsigned char *jpeg = malloc(length);
+    size_t read = jpeg ? fread(jpeg, 1, length, file) : 0;
+    fclose(file);
+    tjhandle decoder = read == (size_t)length ? tjInitDecompress() : NULL;
+    if (decoder) {
+        int width, height, subsampling, colorspace;
+        if (!tjDecompressHeader3(decoder, jpeg, length, &width, &height, &subsampling, &colorspace) &&
+            width > 0 && height > 0 && width <= 1024 && height <= 1024) {
+            unsigned char *rgb = malloc((size_t)width * height * 3);
+            if (rgb && !tjDecompress2(decoder, jpeg, length, rgb, width, 0, height, TJPF_RGB, 0)) {
+                u32 *pixels = cover_texture.data;
+                for (unsigned y = 0; y < 128; ++y) {
+                    for (unsigned x = 0; x < 128; ++x) {
+                        unsigned tile = (y / 8 * 16 + x / 8) * 64;
+                        unsigned morton = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) |
+                                          ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
+                        const unsigned char *color = rgb + ((127 - y) * height / 128 * width +
+                                                             x * width / 128) * 3;
+                        pixels[tile + morton] = ((u32)color[0] << 24) | ((u32)color[1] << 16) |
+                                                 ((u32)color[2] << 8) | 255;
+                    }
+                }
+                C3D_TexFlush(&cover_texture);
+                cover_visible = true;
+            }
+            free(rgb);
+        }
+        tjDestroy(decoder);
+    }
+    free(jpeg);
+}
 
 static void draw_label(const char *label, float x, float y, float scale, float max, u32 color)
 {
@@ -468,17 +679,23 @@ static void render(const char *status)
     u32 background = C2D_Color32(18, 15, 24, 255);
     C2D_TextBufClear(text_buffer);
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    update_cover();
     C2D_TargetClear(top, background);
     C2D_SceneBegin(top);
     draw_label("MetroList 3DS", 16, 12, .72f, 260, accent);
     rect(16, 48, 132, 132, panel);
-    C2D_DrawCircleSolid(82, 114, .2f, 46, C2D_Color32(65, 45, 93, 255));
-    C2D_DrawCircleSolid(82, 114, .3f, 27, C2D_Color32(94, 65, 134, 255));
-    C2D_DrawCircleSolid(82, 114, .4f, 9, accent);
+    if (cover_visible) {
+        C2D_Image image = {&cover_texture, &cover_area};
+        C2D_DrawImageAt(image, 18, 50, .2f, NULL, 1.0f, 1.0f);
+    } else {
+        C2D_DrawCircleSolid(82, 114, .2f, 46, C2D_Color32(65, 45, 93, 255));
+        C2D_DrawCircleSolid(82, 114, .3f, 27, C2D_Color32(94, 65, 134, 255));
+        C2D_DrawCircleSolid(82, 114, .4f, 9, accent);
+    }
     const char *label = current_track[0] ? current_track :
                         row_count ? rows[selected] : "Selecciona una pista";
     draw_label(label, 164, 64, .79f, 222, ink);
-    if (!current_track[0] && view == 2 && row_count) {
+    if (!current_track[0] && (view == 2 || view == 4) && row_count) {
         const char *artist = strchr(label, '\t');
         const char *album = artist ? strchr(artist + 1, '\t') : NULL;
         if (artist)
@@ -498,14 +715,16 @@ static void render(const char *status)
     C2D_TargetClear(bottom, background);
     C2D_SceneBegin(bottom);
     for (unsigned i = 0; i < VIEW_COUNT; ++i) {
-        rect(i * 80 + 2, 5, 76, 25, i == view ? accent : panel);
-        draw_label(views[i], i * 80 + 7, 11, .43f, 68, i == view ? background : ink);
+        rect(i * 64 + 2, 5, 60, 25, i == view ? accent : panel);
+        draw_label(views[i], i * 64 + 6, 11, .38f, 54, i == view ? background : ink);
     }
     rect(8, 37, 304, 23, panel);
-    draw_label(query[0] ? query : "Buscar por título, artista o álbum", 16, 41, .5f, 287, muted);
+    draw_label(query[0] ? query : view == 4 ? "Buscar en YouTube · X populares" :
+               "Buscar por título, artista o álbum", 16, 41, .5f, 287, muted);
     unsigned first = selected / VISIBLE_ROWS * VISIBLE_ROWS;
     if (!row_count)
-        draw_label(query[0] ? "Sin resultados" : view >= 2 ? "Biblioteca sin importar" : "Sin pistas",
+        draw_label(query[0] ? "Sin resultados" : view == 4 ? "Pulsa X para explorar" :
+                   view >= 2 ? "Biblioteca sin importar" : "Sin pistas",
                    16, 78, .62f, 288, muted);
     for (unsigned i = first; i < row_count && i < first + VISIBLE_ROWS; ++i) {
         float y = 66 + (i - first) * 25;
@@ -551,6 +770,7 @@ int main(void)
     muted = C2D_Color32(191, 176, 204, 255);
     accent = C2D_Color32(211, 171, 255, 255);
     panel = C2D_Color32(41, 32, 54, 255);
+    cover_initialized = C3D_TexInit(&cover_texture, 128, 128, GPU_RGBA8);
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/MetroList-3DS", 0777);
     mkdir(LIBRARY, 0777);
@@ -577,7 +797,7 @@ int main(void)
             touchPosition touch;
             hidTouchRead(&touch);
             if (!thread && touch.py < 32) {
-                view = touch.px / 80;
+                view = touch.px / 64;
                 query[0] = '\0';
                 selected = 0;
                 reload_rows();
@@ -616,7 +836,7 @@ int main(void)
                 direction = 0;
                 atomic_store(&job.stop, true);
             }
-            if ((keys & KEY_A) && job.mode != SAVE) {
+            if ((keys & KEY_A) && job.mode != SAVE && job.mode != CATALOG) {
                 bool paused = !atomic_load(&job.pause);
                 atomic_store(&job.pause, paused);
                 render(paused ? "En pausa" : "Reproduciendo");
@@ -665,6 +885,27 @@ int main(void)
             if (row_count) {
                 selected = (selected + ((keys & KEY_DOWN) ? 1 : row_count - 1)) % row_count;
                 render("Selecciona una pista");
+            }
+        } else if (view == 4 && (keys & (KEY_Y | KEY_X))) {
+            bool accepted = true;
+            if (keys & KEY_Y)
+                accepted = prompt(query, sizeof(query), "Buscar música en YouTube", "Buscar");
+            else
+                query[0] = '\0';
+            if (accepted && network) {
+                memset(&job, 0, sizeof(job));
+                atomic_init(&job.stop, false);
+                atomic_init(&job.pause, false);
+                atomic_init(&job.done, false);
+                atomic_init(&job.progress, 0);
+                job.mode = CATALOG;
+                snprintf(job.input, sizeof(job.input), "%s", query);
+                from_list = false;
+                selected = 0;
+                thread = threadCreate(run_job, &job, 64 * 1024, 0x30, -2, false);
+                render(thread ? "Consultando YouTube" : "No se pudo iniciar la consulta");
+            } else if (accepted) {
+                render("Conecta la consola a Internet");
             }
         } else if (keys & KEY_Y) {
             if (prompt(query, sizeof(query), "Buscar por titulo, artista o album", "Buscar")) {
@@ -747,6 +988,9 @@ int main(void)
         ndspExit();
     if (mp3)
         mpg123_exit();
+    C3D_FrameSync();
+    if (cover_initialized)
+        C3D_TexDelete(&cover_texture);
     C2D_TextBufDelete(measure_buffer);
     C2D_TextBufDelete(text_buffer);
     C2D_Fini();
