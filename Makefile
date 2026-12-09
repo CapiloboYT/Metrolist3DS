@@ -33,7 +33,7 @@ all:
 	@$(MAKE) --no-print-directory -C build -f $(TOPDIR)/Makefile
 
 cia: all
-	$(CXITOOL) -t $(TITLE_ID) -n MetroList -s $(TARGET).smdh $(TARGET).3dsx build/$(TARGET).cxi
+	$(CXITOOL) -t $(TITLE_ID) -n MList3DS -s $(TARGET).smdh $(TARGET).3dsx build/$(TARGET).cxi
 	$(MAKEROM) -f cia -o $(TARGET).cia -target t -i build/$(TARGET).cxi:0:0 -ignoresign
 
 clean:
