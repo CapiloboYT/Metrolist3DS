@@ -1,1 +1,48 @@
-# Metrolist3DS
+# MetroList 3DS
+
+Prototipo homebrew en C para New Nintendo 3DS con Luma3DS. El repositorio incluye código fuente y un flujo de compilación para Homebrew Launcher (.3dsx) y menú HOME (.cia). La compilación ARM, la instalación y la reproducción en consola están pendientes de verificación.
+
+## Descargar
+
+Los enlaces se activan al publicar la versión de prueba `v0.1.0`. La publicación se ejecuta manualmente desde Actions en `main` y requiere que termine la compilación de ambos formatos. El QR apunta directamente al archivo CIA para usarlo con la instalación remota de FBI. Si la instalación remota no puede seguir la descarga de GitHub, descarga el CIA en otro dispositivo y cópialo a la SD.
+
+[Descargar CIA](https://github.com/CapiloboYT/Metrolist3DS/releases/download/v0.1.0/MetroList-3DS.cia) · [Descargar 3DSX](https://github.com/CapiloboYT/Metrolist3DS/releases/download/v0.1.0/MetroList-3DS.3dsx) · [Ver QR del CIA](https://github.com/CapiloboYT/Metrolist3DS/releases/download/v0.1.0/MetroList-3DS-QR.png)
+
+## Reproducir y guardar
+
+Usa WAV PCM de 16 bits, mono o estéreo, entre 8 y 48 kHz. Copia los archivos a `/3ds/MetroList-3DS/music/` en la SD. La app crea la carpeta al arrancar.
+
+| Botón | Acción |
+|---|---|
+| A | Abrir un WAV por nombre. Durante la reproducción, pausar o continuar. |
+| X | Introducir una URL HTTPS directa a un WAV. |
+| L | Reproducir la URL mientras llegan los datos. |
+| Y | Confirmar que tienes permiso para guardar el WAV de la URL y descargarlo. |
+| R | Reproducir `download.wav` desde la SD. |
+| B | Cancelar la tarea. |
+| START | Salir. |
+
+Para HTTPS, coloca un archivo PEM de autoridades raíz de confianza en `/config/ssl/cacert.pem` y comprueba la fecha de la consola. Usa la URL final del archivo porque el cliente espera HTTP 200 y mantiene desactivadas las redirecciones. La descarga tiene un límite de 128 MiB. El archivo temporal se renombra a `download.wav` después de completar la transferencia, verificar que llegaron las muestras declaradas y cerrar el archivo. Mueve o renombra ese WAV desde un gestor de archivos antes de descargar el siguiente.
+
+## Compilar
+
+Instala devkitPro con el grupo `3ds-dev` y el paquete `3ds-curl`. Con sus variables de entorno activas, ejecuta `make` para el 3DSX. Con `cxitool` y `makerom` disponibles, ejecuta `make cia` para ambas salidas. El CIA usa un identificador de título provisional que se puede cambiar con `TITLE_ID`; verifica que sea único antes de distribuirlo. Ambas salidas usan el icono predeterminado de libctru.
+
+El [flujo de GitHub Actions](.github/workflows/build.yml) instala las dependencias, ejecuta la prueba portable y solicita las dos salidas como artefactos de la ejecución. La imagen de devkitPro y la rama de cxitool se resuelven durante la ejecución. El flujo requiere una primera ejecución real para confirmar dependencias, enlace ARM y generación del CIA.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror source/wav.c tests/wav_test.c -o wav-test
+./wav-test
+```
+
+En una New 3DS, comprueba los dos formatos por separado. Abre un WAV mono y otro estéreo. Prueba pausa, cancelación, pérdida de Wi-Fi, rechazo de certificados, descarga truncada y reproducción de la copia en modo avión. Si NDSP falla al arrancar, comprueba que la instalación homebrew disponga del firmware DSP requerido por libctru.
+
+## Decisiones de arquitectura
+
+Spotify3DS organiza la aplicación alrededor de un cliente nativo de dos pantallas y una API remota. Su asistente de configuración se ejecuta en el ordenador y su reproducción depende de Spotify Connect. También documenta pruebas de host, una prueba en Azahar y empaquetado para ambos formatos. MetroList adopta el reparto de estado y controles entre pantallas, el trabajo de red fuera del hilo de interfaz y las pruebas portables. La fuente de audio es un archivo de la SD o un WAV servido directamente por HTTPS. [Spotify3DS](https://github.com/avncharlie/spotify3ds) · [Notas de desarrollo](https://github.com/avncharlie/spotify3ds/blob/main/DEVELOPMENT.md)
+
+El hilo principal gestiona botones, teclado y pantallas. El trabajador lee el WAV, alimenta tres búferes lineales de NDSP y realiza las descargas. El lector RIFF es independiente de libctru y curl. El límite de 64 KiB para la cabecera mantiene acotado el almacenamiento de metadatos. El streaming actual se limita a archivos finitos que pueden entregarse en orden, sin saltos ni búsqueda.
+
+## Sincronización con Google
+
+Queda como integración futura. Para sincronizar listas propias de MetroList, un prototipo podría guardar un JSON con identificadores de pista en el espacio privado de la app en Google Drive, con el permiso `drive.appdata`. Para importar metadatos de listas de YouTube, el flujo para dispositivos con entrada limitada admite `youtube.readonly` y la API ofrece `playlistItems.list`. Habría que configurar un cliente de Google, probar consentimiento y TLS, y definir revocación y almacenamiento de tokens antes de activarlo. Las licencias y las fuentes de audio autorizado se gestionan por separado. YouTube restringe la descarga y la separación de audio a través de sus servicios de API. [OAuth para dispositivos](https://developers.google.com/identity/protocols/oauth2/limited-input-device) · [API de listas](https://developers.google.com/youtube/v3/docs/playlistItems/list) · [Políticas de YouTube](https://developers.google.com/youtube/terms/developer-policies)
