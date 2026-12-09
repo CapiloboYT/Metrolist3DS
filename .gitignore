@@ -3,3 +3,5 @@
 /*.smdh
 /*.3dsx
 /*.cia
+__pycache__/
+client_secret*.json

@@ -14,7 +14,10 @@ Usa WAV PCM de 16 bits, mono o estéreo, entre 8 y 48 kHz. Copia los archivos a 
 
 | Botón | Acción |
 |---|---|
-| A | Abrir un WAV por nombre. Durante la reproducción, pausar o continuar. |
+| Izquierda / derecha | Cambiar entre Biblioteca, Favoritos y YouTube. |
+| Arriba / abajo | Seleccionar una fila. |
+| A | Abrir el WAV seleccionado. Durante la reproducción, pausar o continuar. |
+| SELECT | Añadir o quitar la pista seleccionada de Favoritos. |
 | X | Introducir una URL HTTPS directa a un WAV. |
 | L | Reproducir la URL mientras llegan los datos. |
 | Y | Confirmar que tienes permiso para guardar el WAV de la URL y descargarlo. |
@@ -45,4 +48,13 @@ El hilo principal gestiona botones, teclado y pantallas. El trabajador lee el WA
 
 ## Sincronización con Google
 
-Queda como integración futura. Para sincronizar listas propias de MetroList, un prototipo podría guardar un JSON con identificadores de pista en el espacio privado de la app en Google Drive, con el permiso `drive.appdata`. Para importar metadatos de listas de YouTube, el flujo para dispositivos con entrada limitada admite `youtube.readonly` y la API ofrece `playlistItems.list`. Habría que configurar un cliente de Google, probar consentimiento y TLS, y definir revocación y almacenamiento de tokens antes de activarlo. Las licencias y las fuentes de audio autorizado se gestionan por separado. YouTube restringe la descarga y la separación de audio a través de sus servicios de API. [OAuth para dispositivos](https://developers.google.com/identity/protocols/oauth2/limited-input-device) · [API de listas](https://developers.google.com/youtube/v3/docs/playlistItems/list) · [Políticas de YouTube](https://developers.google.com/youtube/terms/developer-policies)
+El programa auxiliar `tools/google_sync.py` usa el navegador del ordenador para iniciar sesión. Necesitas un proyecto de Google Cloud con Drive API y YouTube Data API v3 activadas, un cliente OAuth de tipo aplicación de escritorio y el JSON de ese cliente fuera del repositorio. Si el proyecto está en pruebas, añade tu cuenta a sus usuarios de prueba. [OAuth de escritorio](https://developers.google.com/identity/protocols/oauth2/native-app)
+
+```powershell
+python -m pip install -r tools/requirements.txt
+python tools/google_sync.py drive-backup --sd E:\ --client client_secret.json
+python tools/google_sync.py drive-restore --sd E:\ --client client_secret.json
+python tools/google_sync.py youtube --sd E:\ --client client_secret.json
+```
+
+Cambia `E:\` por la raíz de tu SD. Para Drive, primero marca alguna pista con SELECT en la consola. La copia guarda los nombres de los WAV favoritos y la restauración conserva una copia del archivo local anterior. Las pistas deben existir en la SD de destino. Para YouTube, vuelve a insertar la SD y abre la pestaña YouTube. Verás hasta 256 filas de títulos de tus listas y vídeos. [Datos de aplicación en Drive](https://developers.google.com/workspace/drive/api/guides/appdata) · [Listas de YouTube](https://developers.google.com/youtube/v3/docs/playlistItems/list)
