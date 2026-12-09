@@ -10,19 +10,22 @@ Los enlaces se activan al publicar la versión de prueba `v0.1.0`. La publicaci�
 
 ## Reproducir y guardar
 
-Usa WAV PCM de 16 bits, mono o estéreo, entre 8 y 48 kHz. Copia los archivos a `/3ds/MetroList-3DS/music/` en la SD. La app crea la carpeta al arrancar.
+Reproduce WAV PCM de 16 bits, MP3 y Ogg Vorbis locales. Copia los archivos a `/3ds/MetroList-3DS/music/` en la SD. Para mostrar una portada, guarda un JPEG cuadrado en la misma carpeta con el nombre base de la pista, por ejemplo `pista.mp3` y `pista.jpg`. Admite imágenes de hasta 1024 × 1024 y 1 MiB. En la pantalla inferior puedes tocar las pestañas, las filas, el buscador y los controles.
 
 | Botón | Acción |
 |---|---|
-| A | Abrir un WAV por nombre. Durante la reproducción, pausar o continuar. |
-| X | Introducir una URL HTTPS directa a un WAV. |
-| L | Reproducir la URL mientras llegan los datos. |
-| Y | Confirmar que tienes permiso para guardar el WAV de la URL y descargarlo. |
-| R | Reproducir `download.wav` desde la SD. |
-| B | Cancelar la tarea. |
-| START | Salir. |
+| Izquierda / derecha | Cambiar entre Biblioteca, Favoritos, Canciones, Listas y Explorar. |
+| Arriba / abajo | Seleccionar una fila. |
+| A | Abrir la pista seleccionada. Durante la reproducción, pausar o continuar. |
+| X | Añadir o quitar un favorito local. En Explorar, consultar música popular. |
+| Y | Buscar dentro de la vista. En Explorar, buscar música en YouTube en tiempo real. |
+| L / R | Seleccionar y reproducir la pista anterior o siguiente. |
+| SELECT | Activar o desactivar la reproducción consecutiva de la lista actual. |
+| START | Abrir el menú Red y salir de la aplicación. |
+| ZL / ZR | Guardar o reproducir el WAV de la URL configurada en Red. |
+| B | Cancelar la tarea o limpiar el filtro. |
 
-Para HTTPS, coloca un archivo PEM de autoridades raíz de confianza en `/config/ssl/cacert.pem` y comprueba la fecha de la consola. Usa la URL final del archivo porque el cliente espera HTTP 200 y mantiene desactivadas las redirecciones. La descarga tiene un límite de 128 MiB. El archivo temporal se renombra a `download.wav` después de completar la transferencia, verificar que llegaron las muestras declaradas y cerrar el archivo. Mueve o renombra ese WAV desde un gestor de archivos antes de descargar el siguiente.
+Para HTTPS, coloca un archivo PEM de autoridades raíz de confianza en `/config/ssl/cacert.pem` y comprueba la fecha de la consola. Usa la URL final del archivo porque el cliente espera HTTP 200 y mantiene desactivadas las redirecciones. La descarga tiene un límite de 128 MiB y muestra el progreso cuando el servidor indica el tamaño. Tras confirmar el permiso para descargar, elige un nombre WAV. El archivo temporal se renombra después de completar la transferencia y verificar las muestras declaradas.
 
 ## Compilar
 
@@ -45,4 +48,23 @@ El hilo principal gestiona botones, teclado y pantallas. El trabajador lee el WA
 
 ## Sincronización con Google
 
-Queda como integración futura. Para sincronizar listas propias de MetroList, un prototipo podría guardar un JSON con identificadores de pista en el espacio privado de la app en Google Drive, con el permiso `drive.appdata`. Para importar metadatos de listas de YouTube, el flujo para dispositivos con entrada limitada admite `youtube.readonly` y la API ofrece `playlistItems.list`. Habría que configurar un cliente de Google, probar consentimiento y TLS, y definir revocación y almacenamiento de tokens antes de activarlo. Las licencias y las fuentes de audio autorizado se gestionan por separado. YouTube restringe la descarga y la separación de audio a través de sus servicios de API. [OAuth para dispositivos](https://developers.google.com/identity/protocols/oauth2/limited-input-device) · [API de listas](https://developers.google.com/youtube/v3/docs/playlistItems/list) · [Políticas de YouTube](https://developers.google.com/youtube/terms/developer-policies)
+El programa auxiliar `tools/google_sync.py` usa el navegador del ordenador para iniciar sesión. Necesitas un proyecto de Google Cloud con Drive API y YouTube Data API v3 activadas, un cliente OAuth de tipo aplicación de escritorio y el JSON de ese cliente fuera del repositorio. Si el proyecto está en pruebas, añade tu cuenta a sus usuarios de prueba. [OAuth de escritorio](https://developers.google.com/identity/protocols/oauth2/native-app)
+
+```powershell
+python -m pip install -r tools/requirements.txt
+python tools/google_sync.py drive-backup --sd E:\ --client client_secret.json
+python tools/google_sync.py drive-restore --sd E:\ --client client_secret.json
+python tools/google_sync.py youtube --sd E:\ --client client_secret.json
+```
+
+Cambia `E:\` por la raíz de tu SD. Para Drive, primero marca alguna pista con X en la consola. La copia guarda los nombres de los archivos favoritos y la restauración conserva una copia del archivo local anterior. Las pistas deben existir en la SD de destino. Para YouTube, vuelve a insertar la SD y abre la pestaña Mis listas. Verás hasta 256 filas de títulos de tus listas y vídeos. [Datos de aplicación en Drive](https://developers.google.com/workspace/drive/api/guides/appdata) · [Listas de YouTube](https://developers.google.com/youtube/v3/docs/playlistItems/list)
+
+Para **Mis canciones**, exporta tu biblioteca de YouTube Music en CSV, con cabeceras en inglés. Después de importarla puedes buscar por título, artista o álbum desde la consola, sin introducir enlaces. La vista muestra hasta 256 coincidencias por búsqueda. Los resultados son metadatos. [Campos del CSV](https://developers.google.com/data-portability/schema-reference/youtube)
+
+```powershell
+python tools/google_sync.py ytmusic-import --sd E:\ --csv 'music library songs.csv'
+```
+
+## Explorar en vivo
+
+Activa YouTube Data API v3 en Google Cloud y crea una clave restringida a esa API. Guarda solo la clave en /3ds/MetroList-3DS/youtube-api-key.txt en la SD y coloca el PEM de confianza indicado arriba. La consola solicita los resultados por HTTPS al pulsar X o Y en **Explorar**. La lista popular usa la región predeterminada de la API. El catálogo consulta videos musicales públicos de YouTube. Tu biblioteca personal de YouTube Music se consulta en **Canciones**, mediante su CSV importado. Las funciones de búsqueda devuelven títulos y canales. La reproducción usa archivos de la SD o WAV autorizados por HTTPS. [Búsqueda de YouTube](https://developers.google.com/youtube/data/reference/rest/v3/search/list) · [Videos populares](https://developers.google.com/youtube/data/reference/rest/v3/videos/list)
