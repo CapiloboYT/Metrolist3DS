@@ -35,7 +35,7 @@ def favorites(lines):
     if not isinstance(lines, list) or len(lines) > LIMIT:
         raise ValueError("Formato o tamaño de favoritos inválido.")
     for name in lines:
-        if (not isinstance(name, str) or not name.lower().endswith((".wav", ".mp3"))
+        if (not isinstance(name, str) or not name.lower().endswith((".wav", ".mp3", ".ogg"))
                 or not 4 < len(name.encode("utf-8")) < 256
                 or any(c in "/\\:" or ord(c) < 32 for c in name)):
             raise ValueError("Nombre de pista inválido.")
