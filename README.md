@@ -10,22 +10,22 @@ Los enlaces se activan al publicar la versión de prueba `v0.1.0`. La publicaci�
 
 ## Reproducir y guardar
 
-Usa WAV PCM de 16 bits, mono o estéreo, entre 8 y 48 kHz. Copia los archivos a `/3ds/MetroList-3DS/music/` en la SD. La app crea la carpeta al arrancar.
+Reproduce WAV PCM de 16 bits y MP3 locales. Copia los archivos a `/3ds/MetroList-3DS/music/` en la SD. La pantalla superior muestra la pista y el estado. En la pantalla inferior puedes tocar las pestañas, las filas, el buscador y los controles.
 
 | Botón | Acción |
 |---|---|
-| Izquierda / derecha | Cambiar entre Biblioteca, Favoritos y YouTube. |
+| Izquierda / derecha | Cambiar entre Biblioteca, Favoritos, Mis canciones y Mis listas. |
 | Arriba / abajo | Seleccionar una fila. |
-| A | Abrir el WAV seleccionado. Durante la reproducción, pausar o continuar. |
-| SELECT | Añadir o quitar la pista seleccionada de Favoritos. |
-| X | Introducir una URL HTTPS directa a un WAV. |
-| L | Reproducir la URL mientras llegan los datos. |
-| Y | Confirmar que tienes permiso para guardar el WAV de la URL y descargarlo. |
-| R | Reproducir `download.wav` desde la SD. |
-| B | Cancelar la tarea. |
-| START | Salir. |
+| A | Abrir la pista seleccionada. Durante la reproducción, pausar o continuar. |
+| X | Añadir o quitar la pista seleccionada de Favoritos. |
+| Y | Buscar por título, artista o álbum dentro de la vista. |
+| L / R | Seleccionar y reproducir la pista anterior o siguiente. |
+| SELECT | Activar o desactivar la reproducción consecutiva de la lista actual. |
+| START | Abrir el menú Red y salir de la aplicación. |
+| ZL / ZR | Guardar o reproducir el WAV de la URL configurada en Red. |
+| B | Cancelar la tarea o limpiar el filtro. |
 
-Para HTTPS, coloca un archivo PEM de autoridades raíz de confianza en `/config/ssl/cacert.pem` y comprueba la fecha de la consola. Usa la URL final del archivo porque el cliente espera HTTP 200 y mantiene desactivadas las redirecciones. La descarga tiene un límite de 128 MiB. El archivo temporal se renombra a `download.wav` después de completar la transferencia, verificar que llegaron las muestras declaradas y cerrar el archivo. Mueve o renombra ese WAV desde un gestor de archivos antes de descargar el siguiente.
+Para HTTPS, coloca un archivo PEM de autoridades raíz de confianza en `/config/ssl/cacert.pem` y comprueba la fecha de la consola. Usa la URL final del archivo porque el cliente espera HTTP 200 y mantiene desactivadas las redirecciones. La descarga tiene un límite de 128 MiB y muestra el progreso cuando el servidor indica el tamaño. Tras confirmar el permiso para descargar, elige un nombre WAV. El archivo temporal se renombra después de completar la transferencia y verificar las muestras declaradas.
 
 ## Compilar
 
@@ -57,4 +57,10 @@ python tools/google_sync.py drive-restore --sd E:\ --client client_secret.json
 python tools/google_sync.py youtube --sd E:\ --client client_secret.json
 ```
 
-Cambia `E:\` por la raíz de tu SD. Para Drive, primero marca alguna pista con SELECT en la consola. La copia guarda los nombres de los WAV favoritos y la restauración conserva una copia del archivo local anterior. Las pistas deben existir en la SD de destino. Para YouTube, vuelve a insertar la SD y abre la pestaña YouTube. Verás hasta 256 filas de títulos de tus listas y vídeos. [Datos de aplicación en Drive](https://developers.google.com/workspace/drive/api/guides/appdata) · [Listas de YouTube](https://developers.google.com/youtube/v3/docs/playlistItems/list)
+Cambia `E:\` por la raíz de tu SD. Para Drive, primero marca alguna pista con X en la consola. La copia guarda los nombres de los archivos favoritos y la restauración conserva una copia del archivo local anterior. Las pistas deben existir en la SD de destino. Para YouTube, vuelve a insertar la SD y abre la pestaña Mis listas. Verás hasta 256 filas de títulos de tus listas y vídeos. [Datos de aplicación en Drive](https://developers.google.com/workspace/drive/api/guides/appdata) · [Listas de YouTube](https://developers.google.com/youtube/v3/docs/playlistItems/list)
+
+Para **Mis canciones**, exporta tu biblioteca de YouTube Music en CSV, con cabeceras en inglés. Después de importarla puedes buscar por título, artista o álbum desde la consola, sin introducir enlaces. La vista muestra hasta 256 coincidencias por búsqueda. Los resultados son metadatos. [Campos del CSV](https://developers.google.com/data-portability/schema-reference/youtube)
+
+```powershell
+python tools/google_sync.py ytmusic-import --sd E:\ --csv 'music library songs.csv'
+```

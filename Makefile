@@ -15,7 +15,7 @@ CFLAGS := -O2 -Wall -Wextra -std=gnu11 -mword-relocations -ffunction-sections $(
           -D__3DS__ -I$(CTRULIB)/include -I$(PORTLIBS)/include
 LDFLAGS := -specs=3dsx.specs $(ARCH) -Wl,--gc-sections \
            -L$(CTRULIB)/lib -L$(PORTLIBS)/lib
-LIBS := -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lctru -lm
+LIBS := -lcitro2d -lcitro3d -lmpg123 -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lctru -lm
 CXITOOL ?= cxitool
 MAKEROM ?= makerom
 TITLE_ID ?= 000400000F4D4C00
