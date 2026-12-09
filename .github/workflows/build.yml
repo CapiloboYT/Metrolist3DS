@@ -39,7 +39,7 @@ jobs:
             MetroList-3DS.cia
           if-no-files-found: error
   prerelease:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/metrolist-interfaz-google')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -54,7 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BUILD_SHA: ${{ github.sha }}
-          TAG: v0.1.0
+          TAG: ${{ github.ref_name == 'metrolist-interfaz-google' && 'v0.2.0-test.1' || 'v0.1.0' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qrencode
